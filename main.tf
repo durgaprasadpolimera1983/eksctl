@@ -19,10 +19,22 @@ resource "aws_security_group" "workstation" {
 
   tags = local.common_tags
 }
-data "aws_subnet" "default" {
-  default_for_az   = true
-  availability_zone = "us-east-1a"
+data "aws_vpc" "default" {
+  default = true
 }
+
+data "aws_subnets" "default" {
+  filter {
+    name   = "vpc-id"
+    values = [data.aws_vpc.default.id]
+  }
+
+  filter {
+    name   = "state"
+    values = ["available"]
+  }
+}
+
 resource "aws_instance" "workstation" {
   ami                    = local.ami_id
   instance_type          = "t3.micro"
