@@ -1,0 +1,2 @@
+ssh_password = "..."
+# aws_profile = "dev"   # optional, default is "default"
