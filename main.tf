@@ -1,6 +1,27 @@
+
+# Find the default VPC
+data "aws_vpc" "default" {
+  default = true
+}
+
+# Automatically discover available subnets
+data "aws_subnets" "default" {
+  filter {
+    name   = "vpc-id"
+    values = [data.aws_vpc.default.id]
+  }
+
+  filter {
+    name   = "state"
+    values = ["available"]
+  }
+}
+
+# Workstation Security Group
 resource "aws_security_group" "workstation" {
   name        = local.common_tags.Name
   description = "eksctl workstation"
+  vpc_id      = data.aws_vpc.default.id
 
   ingress {
     description = "SSH from my IP"
@@ -19,34 +40,21 @@ resource "aws_security_group" "workstation" {
 
   tags = local.common_tags
 }
-data "aws_vpc" "default" {
-  default = true
-}
 
-data "aws_subnets" "default" {
-  filter {
-    name   = "vpc-id"
-    values = [data.aws_vpc.default.id]
-  }
-
-  filter {
-    name   = "state"
-    values = ["available"]
-  }
-}
+# EC2 Workstation
 resource "aws_instance" "workstation" {
   ami                         = local.ami_id
   instance_type               = "t3.micro"
 
+  # Automatically select an available subnet
   subnet_id                   = sort(data.aws_subnets.default.ids)[0]
   associate_public_ip_address = true
 
-  vpc_security_group_ids = [aws_security_group.workstation.id]
+  vpc_security_group_ids = [
+    aws_security_group.workstation.id
+  ]
 
-  # Remaining configuration unchanged
-}
-
-  # installs aws cli, kubectl, eksctl
+  # Install AWS CLI, kubectl and eksctl
   user_data                   = file("${path.module}/workstation.sh")
   user_data_replace_on_change = true
 
@@ -59,10 +67,7 @@ resource "aws_instance" "workstation" {
   tags = local.common_tags
 }
 
-# Deletes the EKS cluster BEFORE the workstation is terminated.
-# It depends on the instance, so on "terraform destroy" this is destroyed first,
-# while the workstation (with eksctl + credentials) still exists.
-# Kept separate from cluster_create so it still runs even if creation failed.
+# Delete EKS cluster BEFORE workstation termination
 resource "terraform_data" "cluster_delete" {
   input = {
     host     = aws_instance.workstation.public_ip
@@ -72,8 +77,8 @@ resource "terraform_data" "cluster_delete" {
 
   provisioner "remote-exec" {
     when = destroy
+
     inline = [
-      # same file used for create; if this fails, destroy stops and the workstation is kept
       "eksctl delete cluster -f ${self.input.eks_yaml} --disable-nodegroup-eviction --wait",
     ]
 
@@ -86,11 +91,10 @@ resource "terraform_data" "cluster_delete" {
   }
 }
 
-# Configures AWS credentials and creates the EKS cluster from eks.yaml
+# Configure AWS credentials and create EKS cluster
 resource "terraform_data" "cluster_create" {
   depends_on = [terraform_data.cluster_delete]
 
-  # re-run when eks.yaml changes or the workstation is replaced
   triggers_replace = [
     aws_instance.workstation.id,
     filemd5("${path.module}/eks.yaml"),
