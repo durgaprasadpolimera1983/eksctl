@@ -1,19 +1,25 @@
 variable "project" {
+  type    = string
   default = "roboshop"
 }
 
 variable "environment" {
+  type    = string
   default = "dev"
 }
 
-# profile from your local ~/.aws/credentials whose keys are copied to the workstation
+variable "aws_region" {
+  type    = string
+  default = "us-east-1"
+}
+
 variable "aws_profile" {
   type    = string
   default = "default"
 }
 
-# ec2-user password of the joindevops AMI, used for SSH from terraform
 variable "ssh_password" {
   type      = string
-  default = "DevOps321"
+  sensitive = true
+  default   = "DevOps321"
 }
