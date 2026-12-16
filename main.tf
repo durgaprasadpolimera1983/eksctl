@@ -148,13 +148,17 @@ resource "terraform_data" "cluster_create" {
 
   provisioner "remote-exec" {
     inline = [
-      "set -ex",
+      "set -euo pipefail",
       "echo 'Waiting for cloud-init user_data to finish...'",
       "sudo cloud-init status --wait > /dev/null",
       "aws configure set region ${var.aws_region}",
       "aws sts get-caller-identity",
       "eksctl version && kubectl version --client",
+      "STACK_NAME=\"eksctl-${var.project}-${var.environment}-cluster\"",
+      "STACK_STATUS=$(aws cloudformation describe-stacks --region ${var.aws_region} --stack-name \"$STACK_NAME\" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)",
+      "if [ \"$STACK_STATUS\" = \"DELETE_FAILED\" ]; then echo \"Deleting stuck stack $STACK_NAME...\"; aws cloudformation delete-stack --region ${var.aws_region} --stack-name \"$STACK_NAME\"; aws cloudformation wait stack-delete-complete --region ${var.aws_region} --stack-name \"$STACK_NAME\"; fi",
       "eksctl create cluster -f ${local.eks_yaml} 2>&1 | tee -a ~/cluster.log",
+      "aws eks update-kubeconfig --region ${var.aws_region} --name ${var.project}-${var.environment}",
       "kubectl get nodes 2>&1 | tee -a ~/cluster.log",
     ]
   }
