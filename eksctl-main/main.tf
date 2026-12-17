@@ -84,9 +84,6 @@ resource "aws_instance" "workstation" {
 }
 
 # Deletes the EKS cluster BEFORE the workstation is terminated.
-# It depends on the instance, so on "terraform destroy" this is destroyed first,
-# while the workstation (with eksctl + credentials) still exists.
-# Kept separate from cluster_create so it still runs even if creation failed.
 resource "terraform_data" "cluster_delete" {
   input = {
     host     = aws_instance.workstation.public_ip
@@ -97,7 +94,6 @@ resource "terraform_data" "cluster_delete" {
   provisioner "remote-exec" {
     when = destroy
     inline = [
-      # same file used for create; if this fails, destroy stops and the workstation is kept
       "eksctl delete cluster -f ${self.input.eks_yaml} --disable-nodegroup-eviction --wait",
     ]
 
@@ -114,7 +110,6 @@ resource "terraform_data" "cluster_delete" {
 resource "terraform_data" "cluster_create" {
   depends_on = [terraform_data.cluster_delete]
 
-  # re-run when eks.yaml changes or the workstation is replaced
   triggers_replace = [
     aws_instance.workstation.id,
     filemd5("${path.module}/eks.yaml"),
@@ -134,14 +129,18 @@ resource "terraform_data" "cluster_create" {
 
   provisioner "remote-exec" {
     inline = [
-      "set -e",
-      "echo 'waiting for user_data (tool installation) to finish...'",
-      "sudo cloud-init status --wait > /dev/null",
-      "aws configure set aws_access_key_id ${local.aws_access_key}",
-      "aws configure set aws_secret_access_key ${local.aws_secret_key}",
+      "set -euo pipefail",
+      "LOG_FILE=/home/ec2-user/cluster_create.log",
+      "exec > >(tee -a \"$LOG_FILE\") 2>&1",
+      "echo '=== waiting for user_data (tool installation) to finish ==='",
+      "sudo cloud-init status --wait",
+      "echo '=== configuring aws credentials ==='",
+      "aws configure set aws_access_key_id \"${trimspace(local.aws_access_key)}\"",
+      "aws configure set aws_secret_access_key \"${trimspace(local.aws_secret_key)}\"",
       "aws configure set region us-east-1",
       "aws sts get-caller-identity",
       "eksctl version && kubectl version --client",
+      "echo '=== creating eks cluster ==='",
       "eksctl create cluster -f ${local.eks_yaml}",
       "kubectl get nodes",
     ]
